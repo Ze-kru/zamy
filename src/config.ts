@@ -26,7 +26,7 @@ export function loadConfig(requireAuth = true): BotConfig {
 
   if (requireAuth) {
     if (!token || token === "your_bot_token_here") {
-      throw new Error("DISCORD_TOKEN is missing in .env");
+      throw new Error("DISCORD_TOKEN is missing (set it in .env or host Environment variables).");
     }
   }
 

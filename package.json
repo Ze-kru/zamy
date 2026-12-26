@@ -3,11 +3,11 @@
   "version": "0.1.0",
   "description": "Discord RPG & Economy bot with 3 evolving classes (Lv 1-100) and Ryoku-stitched profile cards",
   "type": "module",
-  "main": "dist/index.js",
+  "main": "index.js",
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
-    "start": "node dist/index.js",
+    "start": "node index.js",
     "deploy-commands": "tsx src/deployCommands.ts",
     "preview-cards": "tsx src/scripts/previewCards.ts",
     "preview-map": "tsx src/scripts/previewMap.ts",

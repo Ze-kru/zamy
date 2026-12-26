@@ -33,12 +33,14 @@ async function main(): Promise<void> {
     console.log(`Logged in as ${readyClient.user.tag} | Prefix: ${config.prefix}`);
     console.log(`Owner IDs: ${ctx.ownerIds.size > 0 ? Array.from(ctx.ownerIds).join(", ") : "(none resolved)"}`);
 
-    if (config.guildId && config.clientId && config.clientId !== "your_client_id_here") {
+    if (config.clientId && config.clientId !== "your_client_id_here") {
       try {
-        const res = await deploySlashCommands(config.token, config.clientId, config.guildId);
-        console.log(`Synced ${res.count} slash commands to guild ${config.guildId}.`);
+        const res = await deploySlashCommands(config.token, config.clientId, config.guildId || undefined);
+        console.log(
+          `Synced ${res.count} slash commands (${res.scope}${config.guildId ? ` ${config.guildId}` : ""}).`
+        );
       } catch (err) {
-        console.warn("Could not auto-sync guild slash commands:", err);
+        console.warn("Could not auto-sync slash commands:", err);
       }
     }
   });
