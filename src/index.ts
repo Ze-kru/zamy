@@ -1,4 +1,5 @@
-import { Client, Events, GatewayIntentBits } from "discord.js";
+import { Events, Client, GatewayIntentBits } from "discord.js";
+import { syncApplicationEmojis } from "./bot/emojis.ts";
 import {
   handleButtonInteraction,
   handlePrefixMessage,
@@ -32,6 +33,13 @@ async function main(): Promise<void> {
     ctx.ownerIds = await resolveOwnerIds(readyClient, config.ownerIds);
     console.log(`Logged in as ${readyClient.user.tag} | Prefix: ${config.prefix}`);
     console.log(`Owner IDs: ${ctx.ownerIds.size > 0 ? Array.from(ctx.ownerIds).join(", ") : "(none resolved)"}`);
+
+    try {
+      const emojiSync = await syncApplicationEmojis(readyClient);
+      console.log(`Custom emojis synced: ${emojiSync.total} active (${emojiSync.uploaded} newly uploaded).`);
+    } catch (err) {
+      console.warn("Application emoji sync failed:", err);
+    }
 
     if (config.clientId && config.clientId !== "your_client_id_here") {
       try {

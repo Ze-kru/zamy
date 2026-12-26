@@ -3,7 +3,16 @@ import test from "node:test";
 import { MessageFlags } from "discord.js";
 import { buildProfileCardSvg, renderProfileCardPng } from "../cards/cardRenderer.ts";
 import { buildWorldMapSvg, renderWorldMapPng } from "../cards/mapRenderer.ts";
-import { buildCombatPayload, buildMapPayload } from "../bot/views.ts";
+import { clearSyncedEmojiIds, registerSyncedEmojiId } from "../bot/emojis.ts";
+import { DEFAULT_EMBED_COLOR } from "../bot/v2.ts";
+import {
+  buildAgreementView,
+  buildClassSelectView,
+  buildCombatPayload,
+  buildCooldownsView,
+  buildHelpView,
+  buildMapPayload,
+} from "../bot/views.ts";
 import { GameDatabase } from "../db/database.ts";
 import { runCombatEncounter } from "./combat.ts";
 import { getZoneBoss, getZoneMonsters } from "./enemies.ts";
@@ -190,9 +199,11 @@ test("combat simulation, XP level-up, unlocks, Soul Cores, and interactive map p
         oldLevel: 5,
       }
     );
-    assert.equal(combatMsg.flags, MessageFlags.IsComponentsV2);
-    assert.equal(combatMsg.files.length, 1); // attached mud_golem sprite thumbnail
-    assert.equal(combatMsg.components.length, 1);
+    assert.equal(typeof combatMsg.content, "string");
+    assert.ok(combatMsg.content.includes("Mud Golem"));
+    assert.ok(combatMsg.content.includes("xp"));
+    assert.ok(!("components" in combatMsg));
+    assert.ok(!("embeds" in combatMsg));
 
     // Battle at S4 claims Mire Drains Soul Core
     const s4 = getMapNode("S4")!;
@@ -230,8 +241,82 @@ test("combat simulation, XP level-up, unlocks, Soul Cores, and interactive map p
     assert.equal(mapMsg.flags, MessageFlags.IsComponentsV2);
     assert.equal(mapMsg.files.length, 1);
     assert.equal(mapMsg.components.length, 1);
-    assert.ok(mapMsg.components[0]!.toJSON().components.length >= 4);
+    const mapJson = mapMsg.components[0]!.toJSON();
+    assert.equal(mapJson.accent_color, DEFAULT_EMBED_COLOR);
+    assert.ok(mapJson.components.length >= 4);
   } finally {
     db.close();
+  }
+});
+
+test("Zuko V2 panels use 0x18191C, T1 starter images, custom emojis only, and zero default Unicode emojis", () => {
+  const unicodeEmojiRegex = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+
+  clearSyncedEmojiIds();
+  registerSyncedEmojiId("crypta_mage_t1", "1001");
+  registerSyncedEmojiId("crypta_strength_t1", "1002");
+  registerSyncedEmojiId("crypta_dex_t1", "1003");
+  registerSyncedEmojiId("crypta_sword", "1004");
+  registerSyncedEmojiId("crypta_check", "1005");
+  registerSyncedEmojiId("crypta_scroll", "1006");
+  registerSyncedEmojiId("crypta_mud_golem", "1007");
+  registerSyncedEmojiId("crypta_xp", "1008");
+  registerSyncedEmojiId("crypta_coin", "1009");
+
+  try {
+    const agreement = buildAgreementView("u99");
+    const agreeJson = agreement.components[0]!.toJSON();
+    assert.equal(agreeJson.accent_color, DEFAULT_EMBED_COLOR);
+    assert.equal(unicodeEmojiRegex.test(JSON.stringify(agreeJson)), false);
+
+    const classPicker = buildClassSelectView("u99");
+    assert.equal(classPicker.flags, MessageFlags.IsComponentsV2);
+    assert.equal(classPicker.files.length, 3);
+    assert.deepEqual(
+      classPicker.files.map((f) => f.name),
+      ["mage_t1.png", "strength_t1.png", "dex_t1.png"]
+    );
+    const pickerJson = classPicker.components[0]!.toJSON();
+    assert.equal(pickerJson.accent_color, DEFAULT_EMBED_COLOR);
+    const pickerText = JSON.stringify(pickerJson);
+    assert.equal(unicodeEmojiRegex.test(pickerText), false);
+    assert.ok(pickerText.includes("<:crypta_mage_t1:1001>"));
+    assert.ok(pickerText.includes("<:crypta_strength_t1:1002>"));
+    assert.ok(pickerText.includes("<:crypta_dex_t1:1003>"));
+    assert.ok(pickerText.includes("attachment://mage_t1.png"));
+    assert.ok(pickerText.includes("attachment://strength_t1.png"));
+    assert.ok(pickerText.includes("attachment://dex_t1.png"));
+
+    const help = buildHelpView("!", true, true);
+    const helpJson = help.components[0]!.toJSON();
+    assert.equal(helpJson.accent_color, DEFAULT_EMBED_COLOR);
+    assert.equal(unicodeEmojiRegex.test(JSON.stringify(helpJson)), false);
+
+    const db = new GameDatabase(":memory:");
+    try {
+      db.acceptTerms("u99", "Zky");
+      const p = db.chooseClass("u99", "Zky", "mage") as ReturnType<typeof db.chooseClass> & { classId: "mage" };
+      const cdView = buildCooldownsView(p, true);
+      const cdJson = cdView.components[0]!.toJSON();
+      assert.equal(cdJson.accent_color, DEFAULT_EMBED_COLOR);
+      assert.equal(unicodeEmojiRegex.test(JSON.stringify(cdJson)), false);
+
+      const d1 = getMapNode("D1")!;
+      const res = runCombatEncounter({ classId: "mage", level: 5, node: d1, mode: "boss", rng: () => 0.4 });
+      const owoMsg = buildCombatPayload(p, res, {
+        levelsGained: 0,
+        newlyUnlockedLocations: ["D2"],
+        newlyGrantedCore: false,
+        oldLevel: 1,
+      });
+      assert.equal(unicodeEmojiRegex.test(owoMsg.content), false);
+      assert.ok(owoMsg.content.includes("<:crypta_mage_t1:1001>"));
+      assert.ok(owoMsg.content.includes("<:crypta_mud_golem:1007>"));
+      assert.ok(owoMsg.content.includes("<:crypta_xp:1008>"));
+    } finally {
+      db.close();
+    }
+  } finally {
+    clearSyncedEmojiIds();
   }
 });

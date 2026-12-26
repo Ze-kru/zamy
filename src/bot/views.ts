@@ -1,17 +1,10 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   ActionRowBuilder,
   AttachmentBuilder,
   ButtonBuilder,
   ButtonStyle,
-  ContainerBuilder,
-  MediaGalleryBuilder,
-  MediaGalleryItemBuilder,
-  MessageFlags,
-  SectionBuilder,
-  SeparatorBuilder,
-  SeparatorSpacingSize,
-  TextDisplayBuilder,
-  ThumbnailBuilder,
   type User,
 } from "discord.js";
 import { fetchAvatarDataUri, renderProfileCardPng } from "../cards/cardRenderer.ts";
@@ -27,7 +20,7 @@ import {
   type ClassId,
 } from "../game/classes.ts";
 import type { CombatResult } from "../game/combat.ts";
-import { getEnemySpriteBuffer, getZoneBoss, getZoneMonsters } from "../game/enemies.ts";
+import { getZoneBoss, getZoneMonsters } from "../game/enemies.ts";
 import {
   COOLDOWN_MS,
   formatDurationCompact,
@@ -44,6 +37,10 @@ import {
   type MapRealmId,
   type MapRegionId,
 } from "../game/worldMap.ts";
+import { buttonEmoji, classButtonEmoji, classEmoji, emoji, enemyEmoji } from "./emojis.ts";
+import { DEFAULT_EMBED_COLOR, plainHeader, plainLine, plainSub, v2Panel, type PlainTextPayload } from "./v2.ts";
+
+const SPRITES_V5_DIR = join(process.cwd(), "assets", "pixel_v5");
 
 export function canAccessRelicRealm(player: PlayerRecord, unlocked: Set<string>, isOwner = false): boolean {
   if (isOwner) return true;
@@ -55,78 +52,88 @@ export function canAccessAbyssRealm(player: PlayerRecord, unlocked: Set<string>,
   return player.level >= 85 || unlocked.has("D10") || unlocked.has("A1");
 }
 
-function v2Reply(container: ContainerBuilder, files: AttachmentBuilder[] = [], ephemeral = false) {
-  return {
-    flags: ephemeral ? (MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral) : MessageFlags.IsComponentsV2,
-    components: [container],
-    files,
-    attachments: [] as [],
-  };
+function getStarterClassSpriteBuffer(classId: ClassId): Buffer | null {
+  const filePath = join(SPRITES_V5_DIR, `${classId}_t1_128.png`);
+  if (!existsSync(filePath)) return null;
+  return readFileSync(filePath);
 }
 
 export function buildAgreementView(userId: string) {
-  const container = new ContainerBuilder()
-    .setAccentColor(0xe9bd6a)
-    .addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(
-        `## 📜 Adventurer Registration · Terms & Rules\nWelcome! Before choosing your class, please read and accept the bot agreement (**v${BOT_TERMS_VERSION}**).`
-      )
-    )
-    .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small))
-    .addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(
-        BOT_TERMS_SECTIONS.map((s) => `**${s.title}**\n${s.body}`).join("\n\n") +
-          `\n\n**Agreement:** ${BOT_TERMS_SUMMARY}`
-      )
-    )
-    .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small))
-    .addActionRowComponents(
-      new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder().setCustomId(`reg:accept:${userId}`).setLabel("I Accept").setStyle(ButtonStyle.Success),
-        new ButtonBuilder().setCustomId(`reg:decline:${userId}`).setLabel("Decline").setStyle(ButtonStyle.Danger)
-      )
-    );
+  const body =
+    BOT_TERMS_SECTIONS.map((s) => `**${s.title.toLowerCase()}**\n${s.body}`).join("\n\n") +
+    `\n\n${plainLine("check", "agreement", BOT_TERMS_SUMMARY)}`;
 
-  return v2Reply(container);
+  const acceptBtn = new ButtonBuilder()
+    .setCustomId(`reg:accept:${userId}`)
+    .setLabel("I Accept")
+    .setStyle(ButtonStyle.Primary);
+  const checkIcon = buttonEmoji("check");
+  if (checkIcon) acceptBtn.setEmoji(checkIcon);
+
+  const declineBtn = new ButtonBuilder()
+    .setCustomId(`reg:decline:${userId}`)
+    .setLabel("Decline")
+    .setStyle(ButtonStyle.Secondary);
+  const crossIcon = buttonEmoji("cross");
+  if (crossIcon) declineBtn.setEmoji(crossIcon);
+
+  return v2Panel({
+    title: plainHeader("scroll", `adventurer registration  ·  rules v${BOT_TERMS_VERSION}`),
+    subtitle: "read and accept before choosing your starter class",
+    body,
+    footer: `agreement v${BOT_TERMS_VERSION}  ·  fair play enforced`,
+    innerRows: [new ActionRowBuilder<ButtonBuilder>().addComponents(acceptBtn, declineBtn)],
+    accentColor: DEFAULT_EMBED_COLOR,
+  });
 }
 
 export function buildDeclinedView() {
-  const container = new ContainerBuilder()
-    .setAccentColor(0x6b645c)
-    .addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(
-        "## Registration Cancelled\nYou declined the bot agreement. No profile was created.\nRun `!start` or `/start` anytime if you change your mind."
-      )
-    );
-
-  return v2Reply(container);
+  return v2Panel({
+    title: plainHeader("cross", "registration cancelled"),
+    body: "You declined the bot agreement. No profile was created.\nRun `!start` or `/start` anytime if you change your mind.",
+    accentColor: DEFAULT_EMBED_COLOR,
+  });
 }
 
 export function buildClassSelectView(userId: string) {
-  const classSummary = CLASS_LIST.map(
-    (cls) =>
-      `${cls.emoji} **${cls.name} (${cls.primaryStat})**\n${cls.description}\n*Path:* \`${cls.tiers[0].title}\` → \`${cls.tiers[5].title}\``
-  ).join("\n\n");
+  const files: AttachmentBuilder[] = [];
+  const sections = CLASS_LIST.map((cls) => {
+    const attachmentName = `${cls.id}_t1.png`;
+    const spriteBuf = getStarterClassSpriteBuffer(cls.id);
+    if (spriteBuf) {
+      files.push(new AttachmentBuilder(spriteBuf, { name: attachmentName }));
+    }
 
-  const container = new ContainerBuilder()
-    .setAccentColor(0x78a6ff)
-    .addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(
-        "## ⚔️ Choose Your Starter Class\nPick one of the **3 core classes**. Each starts at **Level 1** and evolves visually & in rank **every 20 levels** (`20 → 40 → 60 → 80 → 100`, capped at **100**)."
-      )
-    )
-    .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small))
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent(classSummary))
-    .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small))
-    .addActionRowComponents(
-      new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder().setCustomId(`reg:class:${userId}:mage`).setLabel("Mage").setEmoji("🔮").setStyle(ButtonStyle.Primary),
-        new ButtonBuilder().setCustomId(`reg:class:${userId}:strength`).setLabel("Strength").setEmoji("⚔️").setStyle(ButtonStyle.Danger),
-        new ButtonBuilder().setCustomId(`reg:class:${userId}:dex`).setLabel("Dex").setEmoji("🗡️").setStyle(ButtonStyle.Success)
-      )
-    );
+    return {
+      markdown: [
+        `${classEmoji(cls.id)}   **${cls.name.toLowerCase()}**  ·  \`${cls.primaryStat}\``,
+        cls.description,
+        plainSub(`tier 1: ${cls.tiers[0].title} -> tier 6: ${cls.tiers[5].title}`),
+      ].join("\n"),
+      thumbnailUrl: spriteBuf ? `attachment://${attachmentName}` : undefined,
+      thumbnailAlt: `${cls.name} Tier 1 Sprite`,
+    };
+  });
 
-  return v2Reply(container);
+  const buttons = CLASS_LIST.map((cls) => {
+    const btn = new ButtonBuilder()
+      .setCustomId(`reg:class:${userId}:${cls.id}`)
+      .setLabel(cls.name)
+      .setStyle(ButtonStyle.Secondary);
+    const t1Emoji = classButtonEmoji(cls.id);
+    if (t1Emoji) btn.setEmoji(t1Emoji);
+    return btn;
+  });
+
+  return v2Panel({
+    title: plainHeader("sword", "choose your starter class"),
+    subtitle: "starts at level 1  ·  evolves every 20 levels (20 · 40 · 60 · 80 · 100)",
+    sections,
+    footer: "tier 1 base appearances shown above  ·  pick below to begin",
+    innerRows: [new ActionRowBuilder<ButtonBuilder>().addComponents(...buttons)],
+    files,
+    accentColor: DEFAULT_EMBED_COLOR,
+  });
 }
 
 export async function buildProfilePayload(
@@ -164,34 +171,48 @@ export async function buildProfilePayload(
   const curZone = getMapNode(player.currentLocation);
   const xpNeed = xpForNextLevel(player.level);
 
-  const summary = [
-    headingNote ? `> ${headingNote}\n` : "",
-    `### ${cls.emoji} ${displayName} — ${tier.title}`,
-    `**Class:** ${cls.name} · **Level:** ${player.level}/${MAX_LEVEL} ${xpNeed > 0 ? `(\`${player.xp}/${xpNeed} XP\`)` : "(MAX)"} · **Tier:** ${tier.tier}/6`,
-    `**Power:** \`${stats.power}\` · **Gold:** \`${player.gold.toLocaleString()}\` · **Zone:** \`${player.currentLocation}\` ${curZone?.name ?? ""} · **Cores:** \`${extra?.coresCount ?? 0}/5\``,
-    `**Next Evolution:** ${nextEvo ? `Level ${nextEvo}` : "Maxed (100)"}`,
+  const details = [
+    headingNote ? `> *${headingNote}*\n` : "",
+    plainLine(cls.emojiKey, "class", `${cls.name}  ·  tier ${tier.tier}/6 (${tier.title})`),
+    plainLine(
+      "xp",
+      "level",
+      `${player.level}/${MAX_LEVEL} ${xpNeed > 0 ? `(\`${player.xp}/${xpNeed} xp\`)` : "(max)"}  ·  power \`${stats.power}\``
+    ),
+    plainLine(
+      "coin",
+      "purse",
+      `\`${player.gold.toLocaleString()}\` gold  ·  ${emoji("pin")} \`${player.currentLocation}\` ${curZone?.name ?? ""}  ·  ${emoji("core")} \`${extra?.coresCount ?? 0}/5\``
+    ),
   ]
     .filter(Boolean)
     .join("\n");
 
-  const container = new ContainerBuilder()
-    .setAccentColor(Number.parseInt(tier.accent.slice(1), 16))
-    .addMediaGalleryComponents(
-      new MediaGalleryBuilder().addItems(
-        new MediaGalleryItemBuilder().setURL("attachment://profile-card.png").setDescription(`${displayName} Profile Card`)
-      )
-    )
-    .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small))
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent(summary))
-    .addActionRowComponents(
+  return v2Panel({
+    bannerUrl: "attachment://profile-card.png",
+    title: `${classEmoji(player.classId)}   **${displayName.toLowerCase()}  ·  ${tier.title.toLowerCase()}**`,
+    subtitle: `next evolution  ·  ${nextEvo ? `level ${nextEvo}` : "maxed (100)"}`,
+    body: details,
+    footer: `id ${player.userId}  ·  serial #${player.serialCode}`,
+    innerRows: [
       new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder().setCustomId(`profile:refresh:${player.userId}`).setLabel("Refresh Card").setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder().setCustomId(`profile:roadmap:${player.userId}`).setLabel("Evolution Roadmap").setStyle(ButtonStyle.Primary),
-        new ButtonBuilder().setCustomId(`combat:map:${player.userId}:main`).setLabel("World Map").setStyle(ButtonStyle.Secondary)
-      )
-    );
-
-  return v2Reply(container, [file]);
+        new ButtonBuilder()
+          .setCustomId(`profile:refresh:${player.userId}`)
+          .setLabel("Refresh")
+          .setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder()
+          .setCustomId(`profile:roadmap:${player.userId}`)
+          .setLabel("Evolution Roadmap")
+          .setStyle(ButtonStyle.Primary),
+        new ButtonBuilder()
+          .setCustomId(`combat:map:${player.userId}:main`)
+          .setLabel("World Map")
+          .setStyle(ButtonStyle.Secondary)
+      ),
+    ],
+    files: [file],
+    accentColor: DEFAULT_EMBED_COLOR,
+  });
 }
 
 export function buildMapPayload(
@@ -229,7 +250,7 @@ export function buildMapPayload(
 
   const file = new AttachmentBuilder(mapBuffer, { name: "world-map.png" });
   const region = MAP_REGIONS[currentNode.regionId];
-  const monsters = getZoneMonsters(currentNode).map((m) => m.name).join(", ");
+  const monsters = getZoneMonsters(currentNode).map((m) => `${enemyEmoji(m.id)} ${m.name}`).join("  ·  ");
   const boss = getZoneBoss(currentNode);
 
   const neighborIds = new Set<string>([...currentNode.nextExits, ...currentNode.sideExits]);
@@ -242,68 +263,87 @@ export function buildMapPayload(
 
   let lockBanner = "";
   if (viewRealm === "relic" && !relicOpen) {
-    lockBanner = "\n🔒 *Preview Mode — Unlocks at Level 100 & UC (Shattered Crater).*";
+    lockBanner = `\n${emoji("lock")}   preview mode  ·  unlocks at level 100 & uc (shattered crater)`;
   } else if (viewRealm === "abyss" && !abyssOpen) {
-    lockBanner = "\n🔒 *Preview Mode — Unlocks at Level 85 or D10 (Sanctum of the Reaper).*";
+    lockBanner = `\n${emoji("lock")}   preview mode  ·  unlocks at level 85 or d10 (sanctum of the reaper)`;
   }
 
   const bodyLines = [
-    options.notice ? `> ${options.notice}\n` : "",
-    `### ${realmMeta.title} — Current Zone: \`${currentNode.id}\` · ${currentNode.name}`,
-    `**Region:** ${region.name} · **Rec. Level:** \`${currentNode.minLevel}–${currentNode.maxLevel}\` · **Soul Cores:** \`${options.cores.length}/5\``,
-    `**Monsters:** ${monsters} · **Boss:** ${boss.name}`,
-    `**Exits:** ${unlockedExits.length > 0 ? unlockedExits.map((id) => `\`${id}\``).join(", ") : "*Defeat boss or fight to discover exits*"}` +
-      lockBanner,
+    options.notice ? `> *${options.notice}*\n` : "",
+    plainLine("pin", "region", `${region.name}  ·  rec. lv \`${currentNode.minLevel}-${currentNode.maxLevel}\`  ·  ${emoji("core")} \`${options.cores.length}/5\``),
+    plainLine("sword", "monsters", monsters),
+    plainLine("boss", "guardian", `${enemyEmoji(boss.id, true)} ${boss.name}`),
+    plainLine(
+      "key",
+      "exits",
+      unlockedExits.length > 0
+        ? unlockedExits.map((id) => `\`${id}\``).join("  ·  ")
+        : "*defeat boss or fight to discover exits*"
+    ) + lockBanner,
   ]
     .filter(Boolean)
     .join("\n");
 
-  const container = new ContainerBuilder()
-    .setAccentColor(Number.parseInt(realmMeta.accent.slice(1), 16))
-    .addMediaGalleryComponents(
-      new MediaGalleryBuilder().addItems(
-        new MediaGalleryItemBuilder().setURL("attachment://world-map.png").setDescription(`${realmMeta.title} Map`)
-      )
-    )
-    .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small))
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent(bodyLines))
-    .addActionRowComponents(
-      new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder()
-          .setCustomId(`map:realm:${player.userId}:main`)
-          .setLabel("Main Descent")
-          .setStyle(viewRealm === "main" ? ButtonStyle.Primary : ButtonStyle.Secondary),
-        new ButtonBuilder()
-          .setCustomId(`map:realm:${player.userId}:relic`)
-          .setLabel(relicOpen ? "Relic" : "🔒 Relic")
-          .setStyle(viewRealm === "relic" ? ButtonStyle.Primary : ButtonStyle.Secondary),
-        new ButtonBuilder()
-          .setCustomId(`map:realm:${player.userId}:abyss`)
-          .setLabel(abyssOpen ? "Abyss" : "🔒 Abyss")
-          .setStyle(viewRealm === "abyss" ? ButtonStyle.Primary : ButtonStyle.Secondary),
-        new ButtonBuilder()
-          .setCustomId(`map:realm:${player.userId}:${viewRealm}`)
-          .setLabel("Refresh")
-          .setStyle(ButtonStyle.Secondary)
-      )
-    );
+  const mainBtn = new ButtonBuilder()
+    .setCustomId(`map:realm:${player.userId}:main`)
+    .setLabel("Main Descent")
+    .setStyle(viewRealm === "main" ? ButtonStyle.Primary : ButtonStyle.Secondary);
+
+  const relicBtn = new ButtonBuilder()
+    .setCustomId(`map:realm:${player.userId}:relic`)
+    .setLabel("Relic")
+    .setStyle(viewRealm === "relic" ? ButtonStyle.Primary : ButtonStyle.Secondary);
+  if (!relicOpen) {
+    const lockIcon = buttonEmoji("lock");
+    if (lockIcon) relicBtn.setEmoji(lockIcon);
+    else relicBtn.setLabel("Relic [Locked]");
+  }
+
+  const abyssBtn = new ButtonBuilder()
+    .setCustomId(`map:realm:${player.userId}:abyss`)
+    .setLabel("Abyss")
+    .setStyle(viewRealm === "abyss" ? ButtonStyle.Primary : ButtonStyle.Secondary);
+  if (!abyssOpen) {
+    const lockIcon = buttonEmoji("lock");
+    if (lockIcon) abyssBtn.setEmoji(lockIcon);
+    else abyssBtn.setLabel("Abyss [Locked]");
+  }
+
+  const refreshBtn = new ButtonBuilder()
+    .setCustomId(`map:realm:${player.userId}:${viewRealm}`)
+    .setLabel("Refresh")
+    .setStyle(ButtonStyle.Secondary);
+
+  const innerRows: ActionRowBuilder<ButtonBuilder>[] = [
+    new ActionRowBuilder<ButtonBuilder>().addComponents(mainBtn, relicBtn, abyssBtn, refreshBtn),
+  ];
 
   const quickExits = unlockedExits.slice(0, 4);
   if (quickExits.length > 0) {
     const travelRow = new ActionRowBuilder<ButtonBuilder>();
     for (const destId of quickExits) {
       const destNode = getMapNode(destId);
-      travelRow.addComponents(
-        new ButtonBuilder()
-          .setCustomId(`map:move:${player.userId}:${destId}`)
-          .setLabel(`Go ${destId}${destNode ? ` · ${destNode.name}` : ""}`.slice(0, 45))
-          .setStyle(ButtonStyle.Success)
-      );
+      const moveBtn = new ButtonBuilder()
+        .setCustomId(`map:move:${player.userId}:${destId}`)
+        .setLabel(`Go ${destId}${destNode ? ` · ${destNode.name}` : ""}`.slice(0, 45))
+        .setStyle(ButtonStyle.Secondary);
+      const arrowIcon = buttonEmoji("arrow");
+      if (arrowIcon) moveBtn.setEmoji(arrowIcon);
+      travelRow.addComponents(moveBtn);
     }
-    container.addActionRowComponents(travelRow);
+    innerRows.push(travelRow);
   }
 
-  return v2Reply(container, [file]);
+  return v2Panel({
+    bannerUrl: "attachment://world-map.png",
+    title: `${emoji("pin")}   **${realmMeta.title.toLowerCase()}  ·  \`${currentNode.id}\` ${currentNode.name.toLowerCase()}**`,
+    subtitle: `currently exploring ${currentNode.id.toLowerCase()}`,
+    body: bodyLines,
+    footer: `soul cores ${options.cores.length}/5  ·  use !travel <zone> or buttons below`,
+    innerRows,
+    files: [file],
+    accentColor: DEFAULT_EMBED_COLOR,
+  });
 }
 
 export function buildPlaceView(
@@ -314,42 +354,33 @@ export function buildPlaceView(
   const node = getMapNode(player.currentLocation) ?? getMapNode("D1")!;
   const region = MAP_REGIONS[node.regionId];
   const unlockedSet = new Set(unlockedLocations);
-  const monsters = getZoneMonsters(node).map((m) => `${m.name} (\`${m.element}\`)`).join(", ");
+  const monsters = getZoneMonsters(node).map((m) => `${enemyEmoji(m.id)} ${m.name} (\`${m.element}\`)`).join("  ·  ");
   const boss = getZoneBoss(node);
   const allExits = [...node.nextExits, ...node.sideExits];
   const exitText =
     allExits.length > 0
-      ? allExits.map((id) => (unlockedSet.has(id) ? `✅ \`${id}\`` : `🔒 \`${id}\``)).join(" · ")
-      : "None (Branch Finale / Crater)";
+      ? allExits.map((id) => (unlockedSet.has(id) ? `${emoji("check")} \`${id}\`` : `${emoji("lock")} \`${id}\``)).join("  ·  ")
+      : "none (branch finale / crater)";
 
-  const container = new ContainerBuilder()
-    .setAccentColor(Number.parseInt(region.accent.slice(1), 16))
-    .addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(
-        [
-          `## 📍 ${node.id} · ${node.name}`,
-          `**Realm:** ${MAP_REALMS[node.realm].title} — **Region:** ${region.name}`,
-          `**Level Band:** \`${node.minLevel}–${node.maxLevel}\` · **Boss:** 💀 **${boss.name}** · **Soul Cores:** 💎 \`${cores.length}/5\``,
-        ].join("\n")
-      )
-    )
-    .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small))
-    .addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(
-        [
-          `**Monsters:** ${monsters}`,
-          `**Forward Exits:** ${exitText}`,
-          `**Purse:** Level **${player.level}** (\`${player.xp}/${xpForNextLevel(player.level) || "MAX"} XP\`) · Gold: **${player.gold.toLocaleString()}** · Kills: **${player.kills}**`,
-        ].join("\n")
-      )
-    )
-    .addActionRowComponents(
+  return v2Panel({
+    title: `${emoji("pin")}   **${node.id.toLowerCase()}  ·  ${node.name.toLowerCase()}**`,
+    subtitle: `${MAP_REALMS[node.realm].title.toLowerCase()}  ·  ${region.name.toLowerCase()}`,
+    body: [
+      plainLine("shield", "level band", `\`${node.minLevel}-${node.maxLevel}\`  ·  ${emoji("boss")} **${boss.name}**  ·  ${emoji("core")} \`${cores.length}/5\``),
+      plainLine("sword", "monsters", monsters),
+      plainLine("key", "exits", exitText),
+    ].join("\n"),
+    footer: `lv ${player.level} (${player.xp}/${xpForNextLevel(player.level) || "max"} xp)  ·  ${player.gold.toLocaleString()} gold  ·  ${player.kills} kills`,
+    innerRows: [
       new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder().setCustomId(`combat:map:${player.userId}:${node.realm}`).setLabel("Open Map").setStyle(ButtonStyle.Primary)
-      )
-    );
-
-  return v2Reply(container);
+        new ButtonBuilder()
+          .setCustomId(`combat:map:${player.userId}:${node.realm}`)
+          .setLabel("Open Map")
+          .setStyle(ButtonStyle.Secondary)
+      ),
+    ],
+    accentColor: DEFAULT_EMBED_COLOR,
+  });
 }
 
 export function buildCooldownsView(player: PlayerRecord, ephemeral = false) {
@@ -357,17 +388,25 @@ export function buildCooldownsView(player: PlayerRecord, ephemeral = false) {
   const lines = (["fight", "boss", "battle"] as const).map((kind) => {
     const iso = kind === "fight" ? player.lastFightAt : kind === "boss" ? player.lastBossAt : player.lastBattleAt;
     const rem = getCooldownRemainingMs(iso, COOLDOWN_MS[kind], now);
-    const label = kind === "fight" ? "⚔️ Fight (`30s`)" : kind === "boss" ? "💀 Boss (`5m`)" : "🔥 Battle (`15m`)";
-    return rem === 0 ? `✅ ${label} — **Ready**` : `⏳ ${label} — Ready in **${formatDurationCompact(rem)}**`;
+    const icon = kind === "fight" ? "sword" : kind === "boss" ? "boss" : "skull";
+    const cdSpan = kind === "fight" ? "30s" : kind === "boss" ? "5m" : "15m";
+    const status = rem === 0 ? `${emoji("check")} ready` : `${emoji("clock")} **${formatDurationCompact(rem)}**`;
+    return plainLine(icon, `${kind} (${cdSpan})`, status);
   });
 
-  const container = new ContainerBuilder()
-    .setAccentColor(0xd6b36a)
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`## ⏱️ Action Cooldowns\n${lines.join("\n")}`));
-
-  return v2Reply(container, [], ephemeral);
+  return v2Panel({
+    title: plainHeader("clock", "action cooldowns"),
+    body: lines.join("\n"),
+    footer: `zone ${player.currentLocation}  ·  !fight  ·  !boss  ·  !battle`,
+    accentColor: DEFAULT_EMBED_COLOR,
+    ephemeral,
+  });
 }
 
+/**
+ * OwO-style compact plain-text output for repeatable actions (!fight, /fight, !boss, /boss, !battle):
+ * normal Discord chat text with custom pixel emojis, no heavy container cards.
+ */
 export function buildCombatPayload(
   player: PlayerRecord & { classId: ClassId },
   outcome: CombatResult,
@@ -377,85 +416,59 @@ export function buildCombatPayload(
     newlyGrantedCore: boolean;
     oldLevel: number;
   }
-) {
-  const cls = CLASSES[player.classId];
+): PlainTextPayload {
   const node = getMapNode(player.currentLocation) ?? getMapNode("D1")!;
   const newTier = getEvolutionTier(player.classId, player.level);
   const oldTier = getEvolutionTier(player.classId, meta.oldLevel);
   const evolved = newTier.tier > oldTier.tier;
+  const displayName = player.username;
+  const foeIcon = enemyEmoji(outcome.enemyId, outcome.mode !== "fight");
+  const actorIcon = outcome.won ? classEmoji(player.classId) : emoji("skull");
 
-  const titlePrefix = outcome.mode === "boss" ? "Boss" : outcome.mode === "battle" ? "Battle" : "Fight";
-  const color = !outcome.won
-    ? 0x9e2b38
-    : evolved
-      ? Number.parseInt(newTier.accent.slice(1), 16)
-      : 0x4ad493;
+  const lines: string[] = [];
 
-  const rewardLines: string[] = [];
-  rewardLines.push(
-    `**XP:** \`+${outcome.xpGained}\` (${player.level >= MAX_LEVEL ? "MAX LEVEL" : `Lv ${player.level} · ${player.xp}/${xpForNextLevel(player.level)} XP`})`
-  );
-  if (outcome.goldGained > 0) {
-    rewardLines.push(`**Gold:** \`+${outcome.goldGained}\` (Total: \`${player.gold.toLocaleString()}\`)`);
+  if (outcome.won) {
+    lines.push(
+      `${actorIcon} | **${displayName}**, ${outcome.mode === "boss" ? "slayed" : outcome.mode === "battle" ? "cleared" : "fought"} ${foeIcon} **${outcome.enemyName}** at \`${node.id}\` (\`${outcome.turns}t\` · ${emoji("heart")} \`${outcome.playerHpLeft}/${outcome.playerMaxHp}\`)`
+    );
+    const goldPart = outcome.goldGained > 0 ? ` · ${emoji("coin")} **+${outcome.goldGained}** gold` : "";
+    const lvProgress =
+      player.level >= MAX_LEVEL
+        ? "max level"
+        : `lv ${player.level} \`[${player.xp}/${xpForNextLevel(player.level)}]\``;
+    lines.push(`   | ${emoji("xp")} gained **+${outcome.xpGained}xp**${goldPart} (${lvProgress})`);
+  } else {
+    lines.push(
+      `${actorIcon} | **${displayName}**, fell against ${foeIcon} **${outcome.enemyName}** at \`${node.id}\` (\`${outcome.turns}t\`)`
+    );
+    lines.push(`   | ${emoji("xp")} gained **+${outcome.xpGained}xp** from battle experience`);
   }
+
   if (meta.levelsGained > 0) {
-    rewardLines.push(`⬆️ **LEVEL UP!** Lv \`${meta.oldLevel}\` → Lv \`${player.level}\``);
+    lines.push(
+      `   | ${emoji("spark")} **level up!** lv \`${meta.oldLevel}\` ${emoji("arrow")} lv \`${player.level}\``
+    );
   }
   if (evolved) {
-    rewardLines.push(
-      `✨ **CLASS EVOLUTION! Tier ${newTier.tier}/6 — ${newTier.title}** (${newTier.gloss})! Run \`/profile\` to see your new look!`
+    lines.push(
+      `   | ${emoji("crown")} **class evolution!** tier **${newTier.tier}/6** — **${newTier.title}** (${newTier.gloss})`
     );
   }
   if (meta.newlyUnlockedLocations.length > 0) {
     const names = meta.newlyUnlockedLocations
       .map((id) => `\`${id}\` (${getMapNode(id)?.name ?? id})`)
       .join(", ");
-    rewardLines.push(`🗝️ **Exit Discovered:** Unlocked ${names}!`);
+    lines.push(`   | ${emoji("key")} unlocked exit: ${names}`);
   }
   if (meta.newlyGrantedCore) {
     const regName = MAP_REGIONS[node.regionId].name;
-    rewardLines.push(`💎 **SOUL CORE CLAIMED!** Absorbed the **${regName}** Soul Core!`);
+    lines.push(`   | ${emoji("core")} claimed the **${regName}** soul core!`);
   }
 
-  const headerMarkdown = [
-    outcome.won
-      ? `### ${cls.emoji} ${titlePrefix} Victory · ${outcome.enemyName} (${node.id})`
-      : `### 💀 ${titlePrefix} Defeat · ${outcome.enemyName} (${node.id})`,
-    `**Element:** \`${outcome.enemyElement}\` · **HP:** \`${outcome.playerHpLeft}/${outcome.playerMaxHp}\` · **MP:** \`${outcome.playerMpLeft}/${outcome.playerMaxMp}\` · **Turns:** \`${outcome.turns}\``,
-  ].join("\n");
-
-  const spriteBuffer = getEnemySpriteBuffer(outcome.enemyId);
-  const files: AttachmentBuilder[] = [];
-  const container = new ContainerBuilder().setAccentColor(color);
-
-  if (spriteBuffer) {
-    files.push(new AttachmentBuilder(spriteBuffer, { name: "enemy.png" }));
-    container.addSectionComponents(
-      new SectionBuilder()
-        .addTextDisplayComponents(new TextDisplayBuilder().setContent(headerMarkdown))
-        .setThumbnailAccessory(
-          new ThumbnailBuilder().setURL("attachment://enemy.png").setDescription(outcome.enemyName)
-        )
-    );
-  } else {
-    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(headerMarkdown));
-  }
-
-  container
-    .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small))
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent(outcome.highlights.join("\n")))
-    .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small))
-    .addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(`**${outcome.won ? "Rewards & Progress" : "Aftermath"}**\n${rewardLines.join("\n")}`)
-    )
-    .addActionRowComponents(
-      new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder().setCustomId(`combat:again:${player.userId}:${outcome.mode}`).setLabel(`${titlePrefix} Again`).setStyle(ButtonStyle.Primary),
-        new ButtonBuilder().setCustomId(`combat:map:${player.userId}:${node.realm}`).setLabel("Open Map").setStyle(ButtonStyle.Secondary)
-      )
-    );
-
-  return v2Reply(container, files);
+  return {
+    content: lines.join("\n"),
+    allowedMentions: { parse: [] },
+  };
 }
 
 export function buildPreviewPayload(classId: ClassId, level: number, requesterName: string) {
@@ -474,79 +487,73 @@ export function buildPreviewPayload(classId: ClassId, level: number, requesterNa
   const cls = CLASSES[classId];
   const tier = getEvolutionTier(classId, level);
 
-  const container = new ContainerBuilder()
-    .setAccentColor(Number.parseInt(tier.accent.slice(1), 16))
-    .addMediaGalleryComponents(
-      new MediaGalleryBuilder().addItems(
-        new MediaGalleryItemBuilder().setURL("attachment://preview-card.png").setDescription(`${cls.name} Lv ${level}`)
-      )
-    )
-    .addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(
-        `### Card Preview · ${cls.name} (Lv ${level})\n**Evolution:** Tier ${tier.tier}/6 — **${tier.title}** (${tier.gloss})`
-      )
-    );
-
-  return v2Reply(container, [file]);
+  return v2Panel({
+    bannerUrl: "attachment://preview-card.png",
+    title: `${classEmoji(classId)}   **card preview  ·  ${cls.name.toLowerCase()} (lv ${level})**`,
+    body: plainLine("crown", "evolution", `tier ${tier.tier}/6 — **${tier.title}** (${tier.gloss})`),
+    files: [file],
+    accentColor: DEFAULT_EMBED_COLOR,
+  });
 }
 
 export function buildRoadmapView(player: PlayerRecord & { classId: ClassId }, ephemeral = true) {
   const cls = CLASSES[player.classId];
-  const lines = cls.tiers.map((t) => {
+  const sections = cls.tiers.map((t) => {
     const unlocked = player.level >= t.minLevel;
-    const marker = unlocked ? "✅" : "🔒";
-    const range = t.minLevel === 100 ? "Lv 100" : `Lv ${t.minLevel}–${t.maxLevel}`;
-    return `${marker} **Tier ${t.tier} (${range})** — ${t.title} *(${t.gloss})*\n> ${t.motto}`;
+    const marker = unlocked ? emoji("check") : emoji("lock");
+    const range = t.minLevel === 100 ? "lv 100" : `lv ${t.minLevel}-${t.maxLevel}`;
+    return `${marker}   **tier ${t.tier} (${range})**  ·  ${t.title.toLowerCase()} *(${t.gloss})*\n> *${t.motto}*`;
   });
 
-  const container = new ContainerBuilder()
-    .setAccentColor(Number.parseInt(getEvolutionTier(player.classId, player.level).accent.slice(1), 16))
-    .addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(
-        `## ${cls.emoji} ${cls.name} Evolution Roadmap *(Lv ${player.level}/${MAX_LEVEL})*\n\n${lines.join("\n\n")}`
-      )
-    );
-
-  return v2Reply(container, [], ephemeral);
+  return v2Panel({
+    title: `${classEmoji(player.classId)}   **${cls.name.toLowerCase()} evolution roadmap  ·  lv ${player.level}/${MAX_LEVEL}**`,
+    sections,
+    accentColor: DEFAULT_EMBED_COLOR,
+    ephemeral,
+  });
 }
 
 export function buildHelpView(prefix: string, isOwner: boolean, ephemeral = false) {
   const coreCommands = [
-    `\`${prefix}start\` / \`/start\` — Accept rules and pick \`Mage\`, \`Strength\`, or \`Dex\``,
-    `\`${prefix}profile [@user]\` (\`${prefix}p\`) / \`/profile\` — View your Ryoku profile card`,
-    `\`${prefix}map\` (\`${prefix}m\`) / \`/map\` — Open the interactive realm map (Main, Relic, Abyss)`,
-    `\`${prefix}travel <zone>\` (\`${prefix}t\`) / \`/travel\` — Move to an unlocked zone (\`D2\`, \`S1\`, etc.)`,
-    `\`${prefix}place\` (\`${prefix}loc\`) / \`/place\` — Inspect current zone monsters, boss & exits`,
-    `\`${prefix}fight\` (\`${prefix}f\`) — 30s CD · Fight monster for XP, Gold & exit discovery`,
-    `\`${prefix}boss\` (\`${prefix}b\`) — 5m CD · Slay zone boss to guarantee exit unlocks`,
-    `\`${prefix}battle\` — 15m CD · 3-wave gauntlet to claim **Soul Cores**`,
-    `\`${prefix}cd\` / \`/cooldowns\` — Check combat readiness`,
+    `${emoji("scroll")}   **start**  ·  \`${prefix}start\` / \`/start\` — accept rules & pick starter class`,
+    `${emoji("crown")}   **profile**  ·  \`${prefix}profile [@user]\` (\`${prefix}p\`) — view profile card`,
+    `${emoji("pin")}   **map**  ·  \`${prefix}map\` (\`${prefix}m\`) — main, relic & abyss realm map`,
+    `${emoji("arrow")}   **travel**  ·  \`${prefix}travel <zone>\` (\`${prefix}t\`) — move to an unlocked zone`,
+    `${emoji("key")}   **place**  ·  \`${prefix}place\` (\`${prefix}loc\`) — inspect zone monsters, boss & exits`,
+    `${emoji("sword")}   **fight**  ·  \`${prefix}fight\` (\`${prefix}f\`) — 30s cd · battle zone monster`,
+    `${emoji("boss")}   **boss**  ·  \`${prefix}boss\` (\`${prefix}b\`) — 5m cd · slay zone boss to unlock exits`,
+    `${emoji("core")}   **battle**  ·  \`${prefix}battle\` — 15m cd · 3-wave soul core gauntlet`,
+    `${emoji("clock")}   **cooldowns**  ·  \`${prefix}cd\` / \`/cooldowns\` — check combat readiness`,
   ].join("\n");
 
-  const classLines = CLASS_LIST.map((c) => `${c.emoji} **${c.name}** — ${c.dundorStyle}`).join("\n");
+  const classLines = CLASS_LIST.map(
+    (c) => `${classEmoji(c.id)}   **${c.name.toLowerCase()}**  ·  ${c.dundorStyle.toLowerCase()}`
+  ).join("\n");
 
-  const container = new ContainerBuilder()
-    .setAccentColor(0xe9bd6a)
-    .addTextDisplayComponents(
-      new TextDisplayBuilder().setContent("## 📖 Ashenspire Game Bot Commands\nUse either **prefix commands** or **slash commands** below.")
-    )
-    .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small))
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`**Core Gameplay**\n${coreCommands}`))
-    .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small))
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`**Starter Classes (Evolve every 20 levels, max 100)**\n${classLines}`));
+  const sections: string[] = [
+    `**core commands**\n${coreCommands}`,
+    `**starter classes (evolve every 20 levels · max 100)**\n${classLines}`,
+  ];
 
   if (isOwner) {
-    const ownerCmds = [
-      `\`${prefix}setlevel [@user] <1-100>\` / \`/owner setlevel\``,
-      `\`${prefix}setclass [@user] <mage|strength|dex>\` / \`/owner setclass\``,
-      `\`${prefix}clearcd [@user]\` / \`/owner clearcd\` — Reset combat cooldowns`,
-      `\`${prefix}clear [@user]\` / \`/owner clear\` — Wipe registration/profile`,
-      `\`${prefix}preview <mage|strength|dex> <1-100>\` / \`/owner preview\``,
-    ].join("\n");
-    container
-      .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small))
-      .addTextDisplayComponents(new TextDisplayBuilder().setContent(`**Owner Testing Commands**\n${ownerCmds}`));
+    sections.push(
+      [
+        `**owner testing commands**`,
+        `\`${prefix}setlevel [@user] <1-100>\` / \`/owner setlevel\``,
+        `\`${prefix}setclass [@user] <mage|strength|dex>\` / \`/owner setclass\``,
+        `\`${prefix}clearcd [@user]\` / \`/owner clearcd\``,
+        `\`${prefix}clear [@user]\` / \`/owner clear\``,
+        `\`${prefix}preview <mage|strength|dex> <1-100>\` / \`/owner preview\``,
+      ].join("\n")
+    );
   }
 
-  return v2Reply(container, [], ephemeral);
+  return v2Panel({
+    title: plainHeader("scroll", "crypta bot commands"),
+    subtitle: "prefix or slash commands",
+    sections,
+    footer: "zero unicode emojis  ·  custom pixel assets",
+    accentColor: DEFAULT_EMBED_COLOR,
+    ephemeral,
+  });
 }

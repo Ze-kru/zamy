@@ -26,7 +26,7 @@ export interface ClassDefinition {
   kanji: string;
   primaryStat: "INT" | "STR" | "DEX";
   secondaryStat: string;
-  emoji: string;
+  emojiKey: "mage_t1" | "strength_t1" | "dex_t1";
   description: string;
   dundorStyle: string;
   baseStats: {
@@ -76,7 +76,7 @@ export const CLASSES: Record<ClassId, ClassDefinition> = {
     kanji: "魔",
     primaryStat: "INT",
     secondaryStat: "MP & Spell Power",
-    emoji: "🔮",
+    emojiKey: "mage_t1",
     description:
       "Scholar of the Astral Spire. Scales Intelligence, Mana reserves, and devastating elemental sorcery.",
     dundorStyle: "INT / Spellcasting · Mystic Staves & Grimoires",
@@ -183,7 +183,7 @@ export const CLASSES: Record<ClassId, ClassDefinition> = {
     kanji: "剛",
     primaryStat: "STR",
     secondaryStat: "AC & Heavy Arms",
-    emoji: "⚔️",
+    emojiKey: "strength_t1",
     description:
       "Ironclad frontline titan. Stacks Strength, Armor Class, and crushing two-handed weapons.",
     dundorStyle: "STR / Armor Build · Axes, Spears & Heavy Plate",
@@ -290,7 +290,7 @@ export const CLASSES: Record<ClassId, ClassDefinition> = {
     kanji: "迅",
     primaryStat: "DEX",
     secondaryStat: "EV & Twin Blades",
-    emoji: "🗡️",
+    emojiKey: "dex_t1",
     description:
       "Razor-edged phantom duelist. Stacks Dexterity, Evasion, and lethal critical blades.",
     dundorStyle: "DEX / Evasion & Stab · Blades & Light Garb",

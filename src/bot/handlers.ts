@@ -12,6 +12,8 @@ import { CLASSES, MAX_LEVEL, clampLevel, isClassId, type ClassId } from "../game
 import { runCombatEncounter, type CombatMode } from "../game/combat.ts";
 import { COOLDOWN_MS, formatDurationCompact, getCooldownRemainingMs } from "../game/progression.ts";
 import { getMapNode, type MapRealmId } from "../game/worldMap.ts";
+import { emoji } from "./emojis.ts";
+import { v2Notice } from "./v2.ts";
 import {
   buildAgreementView,
   buildClassSelectView,
@@ -89,10 +91,10 @@ function executeTravel(
   const owner = isOwner(ctx, player.userId);
 
   if (node.realm === "relic" && !canAccessRelicRealm(player, unlocked, owner)) {
-    return { ok: false, reason: "🔒 Relic Realms unlock once you reach **Level 100** & unlock **UC (Shattered Crater)**." };
+    return { ok: false, reason: `${emoji("lock")}   **relic realms** unlock at **level 100** & **uc (shattered crater)**.` };
   }
   if (node.realm === "abyss" && !canAccessAbyssRealm(player, unlocked, owner)) {
-    return { ok: false, reason: "🔒 The Abyss unlocks at **Level 85** or upon reaching **D10 (Sanctum of the Reaper)**." };
+    return { ok: false, reason: `${emoji("lock")}   **the abyss** unlocks at **level 85** or upon reaching **d10 (sanctum of the reaper)**.` };
   }
 
   const isRealmGate = (node.id === "AW1" || node.id === "A1") && !unlocked.has(node.id);
@@ -104,7 +106,7 @@ function executeTravel(
   if (!owner && !unlocked.has(destId)) {
     return {
       ok: false,
-      reason: `🔒 Zone \`${destId} · ${node.name}\` is not unlocked yet. Fight or defeat the preceding Boss Guardian first!`,
+      reason: `${emoji("lock")}   zone \`${destId} · ${node.name}\` is not unlocked yet — fight or defeat the preceding boss guardian first.`,
     };
   }
 
@@ -126,7 +128,7 @@ function executeCombatAction(
   if (rem > 0) {
     return {
       ok: false as const,
-      reason: `⏳ \`${mode}\` is on cooldown — ready in **${formatDurationCompact(rem)}**.`,
+      reason: `${emoji("clock")} | **${player.username}**, \`${mode}\` is on cooldown — ready in **${formatDurationCompact(rem)}**.`,
     };
   }
 
@@ -249,7 +251,7 @@ export async function handleSlashCommand(ctx: BotContext, interaction: ChatInput
     const zone = interaction.options.getString("zone", true);
     const res = executeTravel(ctx, player, zone);
     if (!res.ok) {
-      await interaction.reply({ content: res.reason, flags: MessageFlags.Ephemeral });
+      await interaction.reply(v2Notice(res.reason, true));
       return;
     }
     await interaction.deferReply();
@@ -259,7 +261,7 @@ export async function handleSlashCommand(ctx: BotContext, interaction: ChatInput
       unlockedLocations: ctx.db.getUnlockedLocations(player.userId),
       cores: ctx.db.getPlayerCores(player.userId),
       isOwner: isOwner(ctx, player.userId),
-      notice: `🧭 Arrived at **${res.destName}**.`,
+      notice: `${emoji("pin")} arrived at **${res.destName}**.`,
     });
     await interaction.editReply(payload);
     return;
@@ -286,7 +288,7 @@ export async function handleSlashCommand(ctx: BotContext, interaction: ChatInput
     }
     const res = executeCombatAction(ctx, player, commandName as CombatMode);
     if (!res.ok) {
-      await interaction.reply({ content: res.reason, flags: MessageFlags.Ephemeral });
+      await interaction.reply({ content: res.reason, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
       return;
     }
     await interaction.reply(res.payload);
@@ -528,7 +530,7 @@ export async function handleButtonInteraction(ctx: BotContext, interaction: Butt
     if (action === "move" && extra) {
       const res = executeTravel(ctx, player, extra);
       if (!res.ok) {
-        await interaction.reply({ content: res.reason, flags: MessageFlags.Ephemeral });
+        await interaction.reply(v2Notice(res.reason, true));
         return;
       }
       await interaction.deferUpdate();
@@ -538,7 +540,7 @@ export async function handleButtonInteraction(ctx: BotContext, interaction: Butt
         unlockedLocations: ctx.db.getUnlockedLocations(player.userId),
         cores: ctx.db.getPlayerCores(player.userId),
         isOwner: isOwner(ctx, player.userId),
-        notice: `🧭 Moved to **${res.destName}**.`,
+        notice: `${emoji("pin")} moved to **${res.destName}**.`,
       });
       await interaction.editReply(payload);
     }
@@ -627,7 +629,7 @@ export async function handlePrefixMessage(ctx: BotContext, message: Message): Pr
     }
     const res = executeTravel(ctx, player, zone);
     if (!res.ok) {
-      await message.reply(res.reason);
+      await message.reply(v2Notice(res.reason));
       return;
     }
     const destNode = getMapNode(res.updated.currentLocation);
@@ -636,7 +638,7 @@ export async function handlePrefixMessage(ctx: BotContext, message: Message): Pr
       unlockedLocations: ctx.db.getUnlockedLocations(player.userId),
       cores: ctx.db.getPlayerCores(player.userId),
       isOwner: isOwner(ctx, player.userId),
-      notice: `🧭 Arrived at **${res.destName}**.`,
+      notice: `${emoji("pin")} arrived at **${res.destName}**.`,
     });
     await message.reply(payload);
     return;
