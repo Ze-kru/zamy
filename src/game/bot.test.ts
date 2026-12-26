@@ -262,6 +262,7 @@ test("Zuko V2 panels use 0x18191C, T1 starter images, custom emojis only, and ze
   registerSyncedEmojiId("crypta_mud_golem", "1007");
   registerSyncedEmojiId("crypta_xp", "1008");
   registerSyncedEmojiId("crypta_coin", "1009");
+  registerSyncedEmojiId("blank", "1586430927989374976");
 
   try {
     const agreement = buildAgreementView("u99");
@@ -310,9 +311,9 @@ test("Zuko V2 panels use 0x18191C, T1 starter images, custom emojis only, and ze
         oldLevel: 1,
       });
       assert.equal(unicodeEmojiRegex.test(owoMsg.content), false);
-      assert.ok(owoMsg.content.includes("<:crypta_mage_t1:1001>"));
+      assert.ok(owoMsg.content.includes("<:crypta_mage_t1:1001> | "));
+      assert.ok(owoMsg.content.includes("<:blank:1586430927989374976> | <:crypta_xp:1008>"));
       assert.ok(owoMsg.content.includes("<:crypta_mud_golem:1007>"));
-      assert.ok(owoMsg.content.includes("<:crypta_xp:1008>"));
     } finally {
       db.close();
     }

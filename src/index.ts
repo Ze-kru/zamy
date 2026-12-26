@@ -1,5 +1,5 @@
 import { Events, Client, GatewayIntentBits } from "discord.js";
-import { syncApplicationEmojis } from "./bot/emojis.ts";
+import { syncApplicationEmojis, whenEmojisReady } from "./bot/emojis.ts";
 import {
   handleButtonInteraction,
   handlePrefixMessage,
@@ -55,6 +55,7 @@ async function main(): Promise<void> {
 
   client.on(Events.MessageCreate, async (message) => {
     try {
+      await whenEmojisReady();
       await handlePrefixMessage(ctx, message);
     } catch (err) {
       console.error("Prefix command error:", err);
@@ -63,6 +64,7 @@ async function main(): Promise<void> {
 
   client.on(Events.InteractionCreate, async (interaction) => {
     try {
+      await whenEmojisReady();
       if (interaction.isChatInputCommand()) {
         await handleSlashCommand(ctx, interaction);
       } else if (interaction.isButton()) {

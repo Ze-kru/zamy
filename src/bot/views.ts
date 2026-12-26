@@ -424,6 +424,7 @@ export function buildCombatPayload(
   const displayName = player.username;
   const foeIcon = enemyEmoji(outcome.enemyId, outcome.mode !== "fight");
   const actorIcon = outcome.won ? classEmoji(player.classId) : emoji("skull");
+  const indentPipe = `${emoji("blank")} |`;
 
   const lines: string[] = [];
 
@@ -436,33 +437,33 @@ export function buildCombatPayload(
       player.level >= MAX_LEVEL
         ? "max level"
         : `lv ${player.level} \`[${player.xp}/${xpForNextLevel(player.level)}]\``;
-    lines.push(`   | ${emoji("xp")} gained **+${outcome.xpGained}xp**${goldPart} (${lvProgress})`);
+    lines.push(`${indentPipe} ${emoji("xp")} gained **+${outcome.xpGained}xp**${goldPart} (${lvProgress})`);
   } else {
     lines.push(
       `${actorIcon} | **${displayName}**, fell against ${foeIcon} **${outcome.enemyName}** at \`${node.id}\` (\`${outcome.turns}t\`)`
     );
-    lines.push(`   | ${emoji("xp")} gained **+${outcome.xpGained}xp** from battle experience`);
+    lines.push(`${indentPipe} ${emoji("xp")} gained **+${outcome.xpGained}xp** from battle experience`);
   }
 
   if (meta.levelsGained > 0) {
     lines.push(
-      `   | ${emoji("spark")} **level up!** lv \`${meta.oldLevel}\` ${emoji("arrow")} lv \`${player.level}\``
+      `${indentPipe} ${emoji("spark")} **level up!** lv \`${meta.oldLevel}\` ${emoji("arrow")} lv \`${player.level}\``
     );
   }
   if (evolved) {
     lines.push(
-      `   | ${emoji("crown")} **class evolution!** tier **${newTier.tier}/6** — **${newTier.title}** (${newTier.gloss})`
+      `${indentPipe} ${emoji("crown")} **class evolution!** tier **${newTier.tier}/6** — **${newTier.title}** (${newTier.gloss})`
     );
   }
   if (meta.newlyUnlockedLocations.length > 0) {
     const names = meta.newlyUnlockedLocations
       .map((id) => `\`${id}\` (${getMapNode(id)?.name ?? id})`)
       .join(", ");
-    lines.push(`   | ${emoji("key")} unlocked exit: ${names}`);
+    lines.push(`${indentPipe} ${emoji("key")} unlocked exit: ${names}`);
   }
   if (meta.newlyGrantedCore) {
     const regName = MAP_REGIONS[node.regionId].name;
-    lines.push(`   | ${emoji("core")} claimed the **${regName}** soul core!`);
+    lines.push(`${indentPipe} ${emoji("core")} claimed the **${regName}** soul core!`);
   }
 
   return {

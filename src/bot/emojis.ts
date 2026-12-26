@@ -13,6 +13,7 @@ export const EMOJI_NAMES = {
   dex_t1: "crypta_dex_t1",
 
   // Custom pixel UI icons
+  blank: "blank",
   check: "crypta_check",
   cross: "crypta_cross",
   sword: "crypta_sword",
@@ -52,6 +53,7 @@ export const EMOJI_NAMES = {
 export type EmojiKey = keyof typeof EMOJI_NAMES;
 
 const OFFLINE_LABELS: Record<EmojiKey, string> = {
+  blank: "  ",
   mage_t1: "[mage]",
   strength_t1: "[str]",
   dex_t1: "[dex]",
@@ -89,10 +91,19 @@ const OFFLINE_LABELS: Record<EmojiKey, string> = {
   iron_troll: "[troll]",
 };
 
-/** Runtime map of Discord Application Emoji name (`crypta_*`) -> Snowflake ID. */
-const syncedEmojiIds = new Map<string, string>();
+/** Known portal-uploaded emoji IDs that live in Developer Portal rather than assets/emojis/. */
+const PORTAL_PRESEEDED_IDS: Record<string, string> = {
+  blank: "1586430927989374976",
+};
+
+/** Runtime map of Discord Application Emoji name (`crypta_*` / `blank`) -> Snowflake ID. */
+const syncedEmojiIds = new Map<string, string>(Object.entries(PORTAL_PRESEEDED_IDS));
+let activeSyncPromise: Promise<void> | null = null;
 
 function loadCachedEmojiIds(): void {
+  for (const [name, id] of Object.entries(PORTAL_PRESEEDED_IDS)) {
+    syncedEmojiIds.set(name, id);
+  }
   try {
     if (!existsSync(EMOJI_CACHE_PATH)) return;
     const raw = JSON.parse(readFileSync(EMOJI_CACHE_PATH, "utf8")) as Record<string, string>;
@@ -160,48 +171,64 @@ export function buttonEmoji(key: EmojiKey): { id: string; name: string } | undef
   return { id, name };
 }
 
+export async function whenEmojisReady(): Promise<void> {
+  if (activeSyncPromise) {
+    await activeSyncPromise;
+  }
+}
+
 /**
  * Syncs all custom PNGs in `assets/emojis/*.png` into Discord Application Emojis
  * (`client.application.emojis`) so every message renders real custom pixel art.
  */
-export async function syncApplicationEmojis(client: Client): Promise<{ total: number; uploaded: number }> {
-  const app = await client.application?.fetch();
-  if (!app) {
-    return { total: 0, uploaded: 0 };
-  }
-
-  const existing = await app.emojis.fetch();
-  for (const appEmoji of existing.values()) {
-    if (appEmoji.name) {
-      syncedEmojiIds.set(appEmoji.name, appEmoji.id);
+export function syncApplicationEmojis(client: Client): Promise<{ total: number; uploaded: number }> {
+  const run = async (): Promise<{ total: number; uploaded: number }> => {
+    const app = await client.application?.fetch();
+    if (!app) {
+      return { total: 0, uploaded: 0 };
     }
-  }
 
-  let uploaded = 0;
-  if (existsSync(EMOJI_ASSETS_DIR)) {
-    const files = readdirSync(EMOJI_ASSETS_DIR)
-      .filter((f) => f.toLowerCase().endsWith(".png"))
-      .sort();
-
-    for (const file of files) {
-      const name = file.slice(0, -4);
-      if (syncedEmojiIds.has(name)) continue;
-
-      try {
-        const created = await app.emojis.create({
-          attachment: join(EMOJI_ASSETS_DIR, file),
-          name,
-        });
-        if (created.name) {
-          syncedEmojiIds.set(created.name, created.id);
-          uploaded += 1;
-        }
-      } catch (err) {
-        console.warn(`Failed to upload application emoji ${name}:`, err);
+    const existing = await app.emojis.fetch();
+    for (const appEmoji of existing.values()) {
+      if (appEmoji.name) {
+        syncedEmojiIds.set(appEmoji.name, appEmoji.id);
       }
     }
-  }
 
-  saveCachedEmojiIds();
-  return { total: syncedEmojiIds.size, uploaded };
+    let uploaded = 0;
+    if (existsSync(EMOJI_ASSETS_DIR)) {
+      const files = readdirSync(EMOJI_ASSETS_DIR)
+        .filter((f) => f.toLowerCase().endsWith(".png"))
+        .sort();
+
+      for (const file of files) {
+        const name = file.slice(0, -4);
+        if (syncedEmojiIds.has(name)) continue;
+
+        try {
+          const created = await app.emojis.create({
+            attachment: join(EMOJI_ASSETS_DIR, file),
+            name,
+          });
+          if (created.name) {
+            syncedEmojiIds.set(created.name, created.id);
+            uploaded += 1;
+            saveCachedEmojiIds();
+          }
+        } catch (err) {
+          console.warn(`Failed to upload application emoji ${name}:`, err);
+        }
+      }
+    }
+
+    saveCachedEmojiIds();
+    return { total: syncedEmojiIds.size, uploaded };
+  };
+
+  const promise = run();
+  activeSyncPromise = promise.then(
+    () => undefined,
+    () => undefined
+  );
+  return promise;
 }
